@@ -14,3 +14,10 @@ src/lib/parser/fixtures/coupang-order-list*.html
 
 # 블로그 마케팅 초안 (공개 레포에 두지 않음, 로컬 보관)
 blog/
+
+# 설계·마케팅 문서는 공개 레포에서 제외 (privacy-policy.md는 스토어 등록 URL이라 유지)
+/DESIGN.md
+/README.md
+/store/listing.md
+/store/privacy-practices.md
+/store/screenshots/
