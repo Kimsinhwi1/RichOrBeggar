@@ -11,3 +11,6 @@ release/
 쿠팡*.txt
 src/lib/parser/fixtures/coupang-order-list*.html
 
+
+# 블로그 마케팅 초안 (공개 레포에 두지 않음, 로컬 보관)
+blog/
