@@ -4,7 +4,9 @@
 import { getExtractConfig } from '../lib/selectors/loadSelectors';
 import { saveOrders, countOrders, db } from '../lib/db/db';
 import { classifyItems } from '../lib/category/classify';
-import type { RequestMsg, SaveOrdersResult } from '../lib/messaging/types';
+import type { RequestMsg, SaveOrdersMsg, SaveOrdersResult } from '../lib/messaging/types';
+
+const DASHBOARD_URL = 'src/dashboard/index.html';
 
 chrome.runtime.onInstalled.addListener(async () => {
   console.info('[쿠팡 가계부] 설치/업데이트됨');
@@ -16,7 +18,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
-async function handleSave(items: RequestMsg['items']): Promise<SaveOrdersResult> {
+async function handleSave(items: SaveOrdersMsg['items']): Promise<SaveOrdersResult> {
   // DESIGN 3.1: 규칙 기반 자동 분류(사용자 수정 규칙 우선)
   const rules = await db.rules.toArray();
   const saved = await saveOrders(classifyItems(items, rules));
@@ -34,6 +36,10 @@ chrome.runtime.onMessage.addListener((msg: RequestMsg, _sender, sendResponse) =>
         sendResponse({ saved: 0, total: -1 });
       });
     return true; // 비동기 응답
+  }
+  if (msg.type === 'OPEN_DASHBOARD') {
+    chrome.tabs.create({ url: chrome.runtime.getURL(DASHBOARD_URL) });
+    return false;
   }
   return false;
 });

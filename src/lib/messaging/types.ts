@@ -8,7 +8,12 @@ export interface SaveOrdersMsg {
   items: OrderItem[];
 }
 
-export type RequestMsg = SaveOrdersMsg;
+/** content script는 chrome.tabs 접근이 없어 service worker에 대시보드 열기를 요청한다. */
+export interface OpenDashboardMsg {
+  type: 'OPEN_DASHBOARD';
+}
+
+export type RequestMsg = SaveOrdersMsg | OpenDashboardMsg;
 
 export interface SaveOrdersResult {
   saved: number;

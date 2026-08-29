@@ -3,11 +3,16 @@
 
 import { collectCurrentPage, isOrderListPage, nextPageUrl, politeWait, MAX_PAGES } from './collect';
 import { getSession, setSession, clearSession, type CollectSession } from './session';
-import { injectButton, setButtonState, showToast, showReviewPrompt } from './ui';
+import { injectButton, setButtonState, showToast, showReviewPrompt, showResultToast } from './ui';
 import { getActiveProfile } from '../lib/profile';
 import { recordCollectionSuccess, markReviewPromptDone, REVIEW_URL } from '../lib/review';
 import type { OrderItem } from '../lib/types';
 import type { SaveOrdersResult } from '../lib/messaging/types';
+
+/** content script는 chrome.tabs가 없으므로 service worker에 대시보드 열기를 요청. */
+function openDashboard(): void {
+  void chrome.runtime.sendMessage({ type: 'OPEN_DASHBOARD' });
+}
 
 const LABEL = '쿠팡 가계부: 내역 가져오기';
 const STOP_LABEL = '■ 수집 중지';
@@ -22,6 +27,13 @@ function finish(message: string, kind: 'ok' | 'error' = 'ok'): void {
   collecting = false;
   setButtonState(LABEL, 'idle');
   showToast(message, kind);
+}
+
+/** 수집이 끝나 데이터가 저장된 경우: 대시보드로 가는 결과 카드를 띄운다(온보딩). */
+function finishWithResult(message: string): void {
+  collecting = false;
+  setButtonState(LABEL, 'idle');
+  showResultToast(message, openDashboard);
 }
 
 /** 현재 페이지 수집 → 저장 → 다음 페이지가 있으면 이동, 없으면 종료. */
@@ -47,7 +59,7 @@ async function runStep(session: CollectSession): Promise<void> {
   if (!canNext) {
     await clearSession();
     const capped = session.pagesDone >= MAX_PAGES ? ` (최대 ${MAX_PAGES}페이지)` : '';
-    finish(`수집 완료 · ${session.pagesDone}페이지 ${session.itemsSaved}건 · [${profile}] 누적 ${res.total}건${capped}`);
+    finishWithResult(`${session.itemsSaved}건 수집 완료 · [${profile}] 누적 ${res.total}건${capped}`);
     await maybeAskForReview(); // DESIGN 6.1: 성공 직후에만, 3회째 1번
     return;
   }
@@ -60,7 +72,7 @@ async function runStep(session: CollectSession): Promise<void> {
   // 대기 중에 사용자가 중지했을 수 있으므로 이동 직전에 재확인.
   const still = await getSession();
   if (!still?.active) {
-    finish('수집을 중지했습니다. 지금까지 수집한 내역은 저장돼 있어요.');
+    finishWithResult('수집을 중지했습니다. 지금까지 수집한 내역은 저장돼 있어요.');
     return;
   }
   location.href = nextPageUrl(idx); // 재로드 → 다음 로드에서 이어감
@@ -95,7 +107,7 @@ async function startCollection(): Promise<void> {
 /** 사용자가 중지 버튼을 누른 경우: 세션을 지워 다음 페이지로 넘어가지 않게 한다. */
 async function stopCollection(): Promise<void> {
   await clearSession();
-  finish('수집을 중지했습니다. 지금까지 수집한 내역은 저장돼 있어요.');
+  finishWithResult('수집을 중지했습니다. 지금까지 수집한 내역은 저장돼 있어요.');
 }
 
 async function onClick(): Promise<void> {
