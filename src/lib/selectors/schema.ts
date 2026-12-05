@@ -35,6 +35,15 @@ export interface PaginationPaths {
   hasNext: string;
   /** 다음 페이지 인덱스 (JSON 루트 기준 절대 dot-path) */
   nextPageIndex: string;
+  // 아래는 목록 URL 구성 요소. 쿠팡 기본 목록은 최근 ~6개월만 보여주므로
+  // 연도 파라미터로 한 해씩 요청해야 전체 이력을 얻는다 (2026-12 확인).
+  // 구버전 원격 설정(24h 캐시)에는 없을 수 있어 선택 필드로 두고 코드에서 기본값을 쓴다.
+  /** 주문목록 경로 (예: /ssr/desktop/order/list) */
+  listUrl?: string;
+  /** 페이지 번호 쿼리 파라미터 (예: pageIndex) */
+  pageParam?: string;
+  /** 연도 쿼리 파라미터 (예: requestYear) */
+  yearParam?: string;
 }
 
 export interface ExtractConfig {

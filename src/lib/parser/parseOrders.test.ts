@@ -3,7 +3,7 @@ import { parseOrders } from './parseOrders';
 import { getByPath, toNumber, epochToISODate } from './fields';
 import type { ExtractConfig } from '../selectors/schema';
 import rawConfig from '../../../public/selectors.json';
-import { SAMPLE_HTML, BROKEN_HTML, NO_DATA_HTML, SPLIT_DELIVERY_HTML } from './fixtures/synthetic';
+import { SAMPLE_HTML, BROKEN_HTML, NO_DATA_HTML, SPLIT_DELIVERY_HTML, wrapNextData } from './fixtures/synthetic';
 
 // 실제 배포되는 selectors.json을 그대로 로드 → config 자체도 함께 검증한다.
 const CONFIG = rawConfig as ExtractConfig;
@@ -97,6 +97,23 @@ describe('parseOrders — 실패율 임계 (DESIGN 4.4.3)', () => {
     expect(result.failureRate).toBeCloseTo(2 / 3);
     expect(result.aborted).toBe(true);
     expect(result.items).toHaveLength(1);
+  });
+});
+
+describe('parseOrders — 빈 페이지 vs 구조 변경', () => {
+  const page = (orderList: unknown[]) =>
+    wrapNextData({ props: { pageProps: { domains: { desktopOrder: { orderList, orderPagination: { hasNext: false, nextPageIndex: 0 } } } } } });
+
+  it('주문 0건 페이지(그 해 주문 없음)는 중단이 아니다', () => {
+    const r = parseOrders(page([]), CONFIG, OPTS);
+    expect(r.aborted).toBe(false);
+    expect(r.orderCount).toBe(0);
+    expect(r.items).toHaveLength(0);
+  });
+
+  it('주문은 있는데 상품을 하나도 못 읽으면 구조 변경으로 중단', () => {
+    const r = parseOrders(page([{ orderId: 1, orderedAt: 0, deliveryGroupList: [{ items: [] }] }]), CONFIG, OPTS);
+    expect(r.aborted).toBe(true);
   });
 });
 

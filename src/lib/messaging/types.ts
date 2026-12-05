@@ -13,7 +13,12 @@ export interface OpenDashboardMsg {
   type: 'OPEN_DASHBOARD';
 }
 
-export type RequestMsg = SaveOrdersMsg | OpenDashboardMsg;
+/** 현재 누적 건수 조회 (수집 전후 차이로 "새로 N건"을 보여주기 위해). */
+export interface CountOrdersMsg {
+  type: 'COUNT_ORDERS';
+}
+
+export type RequestMsg = SaveOrdersMsg | OpenDashboardMsg | CountOrdersMsg;
 
 export interface SaveOrdersResult {
   saved: number;

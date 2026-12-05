@@ -37,6 +37,15 @@ chrome.runtime.onMessage.addListener((msg: RequestMsg, _sender, sendResponse) =>
       });
     return true; // 비동기 응답
   }
+  if (msg.type === 'COUNT_ORDERS') {
+    countOrders()
+      .then((total) => sendResponse({ total }))
+      .catch((err) => {
+        console.error('[쿠팡 가계부] 건수 조회 실패:', err);
+        sendResponse({ total: -1 });
+      });
+    return true;
+  }
   if (msg.type === 'OPEN_DASHBOARD') {
     chrome.tabs.create({ url: chrome.runtime.getURL(DASHBOARD_URL) });
     return false;

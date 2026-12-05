@@ -19,6 +19,8 @@ export interface PageInfo {
 
 export interface ParseResult {
   items: OrderItem[];
+  /** 페이지의 주문 수 (0이면 빈 페이지 — 그 해에 주문이 없음) */
+  orderCount: number;
   /** 시도한 상품 수 */
   totalAttempted: number;
   /** 필수 필드 실패로 버려진 수 */
@@ -43,7 +45,7 @@ export interface ParseOptions {
 const NO_PAGE: PageInfo = { hasNext: false, nextPageIndex: null };
 
 function aborted(message: string): ParseResult {
-  return { items: [], totalAttempted: 0, failedCount: 0, failureRate: 1, duplicatesSkipped: 0, aborted: true, pageInfo: NO_PAGE, errors: [{ orderIndex: -1, message }] };
+  return { items: [], orderCount: 0, totalAttempted: 0, failedCount: 0, failureRate: 1, duplicatesSkipped: 0, aborted: true, pageInfo: NO_PAGE, errors: [{ orderIndex: -1, message }] };
 }
 
 function readPageInfo(json: unknown, cfg: ExtractConfig): PageInfo {
@@ -174,14 +176,18 @@ export function parseOrders(html: string, cfg: ExtractConfig, options: ParseOpti
     }
   });
 
-  const failureRate = totalAttempted === 0 ? 1 : failedCount / totalAttempted;
+  // 주문 목록이 비어 있는 페이지(그 해에 주문이 없음)는 정상이다 — 연도별 수집에서 흔하다.
+  // 반대로 주문은 있는데 상품을 하나도 못 읽었다면 구조가 바뀐 것이므로 중단(시나리오 C).
+  const structureBroken = orders.length > 0 && totalAttempted === 0;
+  const failureRate = totalAttempted === 0 ? (structureBroken ? 1 : 0) : failedCount / totalAttempted;
   return {
     items,
+    orderCount: orders.length,
     totalAttempted,
     failedCount,
     failureRate,
     duplicatesSkipped,
-    aborted: totalAttempted === 0 || failureRate > threshold,
+    aborted: structureBroken || failureRate > threshold,
     pageInfo: readPageInfo(json, cfg),
     errors,
   };
