@@ -93,6 +93,55 @@ export function showResultToast(message: string, onOpen: () => void): void {
   setTimeout(() => card.remove(), 15000);
 }
 
+/**
+ * 수집 실패 카드. 5초 만에 사라지는 토스트 대신, 사용자가 별점 대신 제보할 수 있게
+ * "문제 알려주기" 버튼을 함께 준다. 닫기 전까지(최대 30초) 유지.
+ */
+export function showErrorCard(message: string, onReport: () => void): void {
+  const card = document.createElement('div');
+  Object.assign(card.style, {
+    position: 'fixed',
+    right: '20px',
+    bottom: '76px',
+    zIndex: '2147483647',
+    width: '320px',
+    padding: '16px',
+    background: '#fff',
+    border: '1px solid #f3c7c2',
+    borderRadius: '12px',
+    boxShadow: '0 8px 28px rgba(0,0,0,0.18)',
+    fontFamily: 'system-ui, sans-serif',
+  } satisfies Partial<CSSStyleDeclaration>);
+
+  const msg = document.createElement('div');
+  msg.textContent = message;
+  Object.assign(msg.style, { fontSize: '13.5px', fontWeight: '700', color: '#c0392b', lineHeight: '1.5', marginBottom: '6px', paddingRight: '14px' });
+
+  const hint = document.createElement('div');
+  hint.textContent = '알려주시면 빠르게 고치겠습니다. 버전과 오류 내용이 메일에 자동으로 들어가요.';
+  Object.assign(hint.style, { fontSize: '12.5px', lineHeight: '1.5', color: '#666', marginBottom: '12px' });
+
+  const report = document.createElement('button');
+  report.textContent = '문제 알려주기';
+  Object.assign(report.style, {
+    width: '100%', padding: '10px', background: '#c0392b', color: '#fff', border: 'none',
+    borderRadius: '8px', fontWeight: '800', fontSize: '14px', cursor: 'pointer',
+  } satisfies Partial<CSSStyleDeclaration>);
+  report.addEventListener('click', () => { onReport(); card.remove(); });
+
+  const close = document.createElement('button');
+  close.textContent = '✕';
+  Object.assign(close.style, {
+    position: 'absolute', top: '8px', right: '10px', background: 'none', border: 'none',
+    color: '#aaa', fontSize: '15px', cursor: 'pointer', lineHeight: '1',
+  } satisfies Partial<CSSStyleDeclaration>);
+  close.addEventListener('click', () => card.remove());
+
+  card.append(close, msg, hint, report);
+  document.body.appendChild(card);
+  setTimeout(() => card.remove(), 30000);
+}
+
 export function showReviewPrompt(onReview: () => void, onClose: () => void): void {
   const card = document.createElement('div');
   Object.assign(card.style, {

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { countOrders } from '../lib/db/db';
 import { getActiveProfile, setActiveProfile } from '../lib/profile';
+import { reportMailto } from '../lib/report';
 
 const ORDER_URL = 'https://mc.coupang.com/ssr/desktop/order/list';
 
@@ -50,6 +51,14 @@ export function Popup() {
       <button onClick={openOrders} style={btn('#ff5000')}>주문목록 페이지 열기</button>
       <div style={{ height: 8 }} />
       <button onClick={openDashboard} style={btn('#333')}>대시보드 열기</button>
+      <a
+        href={reportMailto()}
+        target="_blank"
+        rel="noopener"
+        style={{ display: 'block', marginTop: 12, fontSize: 11.5, color: '#999', textAlign: 'center' }}
+      >
+        문제가 있나요? 알려주세요
+      </a>
     </div>
   );
 }

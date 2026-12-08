@@ -9,6 +9,7 @@ import { summarizeByOrder, totalSpent, spentItems, isCanceled, type OrderSummary
 import { summarizeByMonth, monthlyAverage } from '../lib/aggregate/byMonth';
 import { toCsv } from '../lib/export/toCsv';
 import { downloadText } from '../lib/export/download';
+import { reportMailto } from '../lib/report';
 
 const won = (n: number) => n.toLocaleString('ko-KR') + '원';
 
@@ -84,6 +85,12 @@ export function App() {
           <OrderTable summaries={summaries} />
         </>
       )}
+      <footer style={{ marginTop: 40, paddingTop: 16, borderTop: '1px solid #eee', textAlign: 'center', fontSize: 13, color: '#999' }}>
+        내역이 빠졌거나 숫자가 이상한가요?{' '}
+        <a href={reportMailto()} target="_blank" rel="noopener" style={{ color: '#ff5000' }}>
+          문제 알려주기
+        </a>
+      </footer>
     </main>
   );
 }

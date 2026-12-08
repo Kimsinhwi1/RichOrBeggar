@@ -3,7 +3,8 @@
 // 올해부터 연도별로 거슬러 올라가며 수집(fetch). 화면은 그대로 두고 진행 상황만 표시한다.
 
 import { collectAllYears, isOrderListPage, LoginRequiredError } from './collect';
-import { injectButton, setButtonState, showToast, showReviewPrompt, showResultToast } from './ui';
+import { injectButton, setButtonState, showReviewPrompt, showResultToast, showErrorCard } from './ui';
+import { reportMailto } from '../lib/report';
 import { getActiveProfile } from '../lib/profile';
 import { recordCollectionSuccess, markReviewPromptDone, REVIEW_URL } from '../lib/review';
 import { MAX_PAGES } from '../lib/collect/plan';
@@ -39,11 +40,16 @@ function reset(): void {
   setButtonState(LABEL, 'idle');
 }
 
+/** 실패 안내 + "문제 알려주기"(버전·오류가 채워진 메일). */
+function showFailure(message: string, detail: string): void {
+  showErrorCard(message, () => window.open(reportMailto(detail), '_blank'));
+}
+
 /** 수집 결과에 맞는 안내. 새로 추가된 건수를 보여줘 "숫자가 안 바뀐다"는 혼란을 막는다. */
 function report(outcome: CrawlOutcome, added: number, total: number, profile: string): void {
   reset();
   if (outcome.kind === 'broken') {
-    showToast(`내역을 읽지 못했습니다. 쿠팡 화면이 변경됐을 수 있어요 (보통 48시간 내 수정). [${outcome.message}]`, 'error');
+    showFailure('내역을 읽지 못했습니다. 쿠팡 화면이 변경됐을 수 있어요.', outcome.message);
     return;
   }
   const since = outcome.oldestYearWithOrders ? ` · ${outcome.oldestYearWithOrders}년부터` : '';
@@ -111,7 +117,7 @@ async function onClick(): Promise<void> {
     const message = err instanceof LoginRequiredError
       ? '쿠팡 로그인이 풀린 것 같아요. 다시 로그인한 뒤 눌러주세요.'
       : '수집 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.';
-    showToast(message, 'error');
+    showFailure(message, err instanceof Error ? err.message : String(err));
   }
 }
 
