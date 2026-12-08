@@ -46,6 +46,19 @@ chrome.runtime.onMessage.addListener((msg: RequestMsg, _sender, sendResponse) =>
       });
     return true;
   }
+  if (msg.type === 'KNOWN_ORDER_IDS') {
+    db.orders
+      .where('orderId')
+      .anyOf(msg.orderIds)
+      .toArray()
+      .then((rows) => sendResponse({ known: [...new Set(rows.map((r) => r.orderId))] }))
+      .catch((err) => {
+        // 실패 시 '모르는 주문'으로 답해 건너뛰지 않게 한다(안전한 쪽 = 다시 받기).
+        console.error('[쿠팡 가계부] 저장 여부 조회 실패:', err);
+        sendResponse({ known: [] });
+      });
+    return true;
+  }
   if (msg.type === 'OPEN_DASHBOARD') {
     chrome.tabs.create({ url: chrome.runtime.getURL(DASHBOARD_URL) });
     return false;

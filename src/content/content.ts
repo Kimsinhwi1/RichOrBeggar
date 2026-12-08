@@ -2,20 +2,18 @@
 // 2026-12: 기본 목록이 최근 6개월만 보여줘 그 이전 주문이 수집되지 않던 버그 수정 →
 // 올해부터 연도별로 거슬러 올라가며 수집(fetch). 화면은 그대로 두고 진행 상황만 표시한다.
 
-import { collectAllYears, isOrderListPage, LoginRequiredError } from './collect';
+import { collectAllYears, isOrderListPage, LoginRequiredError, loadCrawlState, saveCrawlState } from './collect';
 import { injectButton, setButtonState, showReviewPrompt, showResultToast, showErrorCard } from './ui';
 import { reportMailto } from '../lib/report';
 import { getActiveProfile } from '../lib/profile';
 import { recordCollectionSuccess, markReviewPromptDone, REVIEW_URL } from '../lib/review';
 import { MAX_PAGES } from '../lib/collect/plan';
-import type { CrawlOutcome, CrawlCursor } from '../lib/collect/crawl';
+import type { CrawlOutcome } from '../lib/collect/crawl';
 import type { OrderItem } from '../lib/types';
 import type { SaveOrdersResult } from '../lib/messaging/types';
 
 const LABEL = '쿠팡 가계부: 내역 가져오기';
 const STOP_LABEL = '■ 수집 중지';
-/** 상한에 걸려 멈춘 지점 — 다음 클릭에서 이어 받는다. */
-const RESUME_KEY = 'crawlResume';
 
 let collecting = false;
 let stopRequested = false;
@@ -52,13 +50,21 @@ function report(outcome: CrawlOutcome, added: number, total: number, profile: st
     showFailure('내역을 읽지 못했습니다. 쿠팡 화면이 변경됐을 수 있어요.', outcome.message);
     return;
   }
-  const since = outcome.oldestYearWithOrders ? ` · ${outcome.oldestYearWithOrders}년부터` : '';
-  const head = {
-    done: '수집 완료',
-    stopped: '수집을 중지했습니다',
-    capped: `한 번에 최대 ${MAX_PAGES}페이지까지 수집했어요. 다시 누르면 이어서 가져옵니다`,
-  }[outcome.kind];
-  showResultToast(`${head} · 새로 ${added}건 추가${since} · [${profile}] 누적 ${total}건`, openDashboard);
+  const tail = ` · 새로 ${added}건 추가 · [${profile}] 누적 ${total}건`;
+  const again = '다시 누르면 이어서 가져와요';
+  let head: string;
+  if (outcome.kind === 'done') {
+    head = outcome.incremental
+      ? '최신 내역까지 업데이트했어요'
+      : `수집 완료${outcome.oldestYearWithOrders ? ` · ${outcome.oldestYearWithOrders}년부터` : ''}`;
+  } else if (outcome.kind === 'stopped') {
+    head = `수집을 중지했습니다. ${again}`;
+  } else if (outcome.kind === 'capped') {
+    head = `한 번에 최대 ${MAX_PAGES}페이지까지 받았어요. ${again}`;
+  } else {
+    head = `쿠팡이 잠시 요청을 막은 것 같아요. 몇 분 뒤 ${again}`;
+  }
+  showResultToast(head + tail, openDashboard);
 }
 
 async function startCollection(): Promise<void> {
@@ -69,8 +75,8 @@ async function startCollection(): Promise<void> {
   const profile = await getActiveProfile();
   const before = await countOrders();
   let total = before;
-  const stored = await chrome.storage.local.get(RESUME_KEY);
-  const resumeFrom = stored[RESUME_KEY] as CrawlCursor | undefined;
+  // 계정(프로필)마다 받은 범위가 다르므로 진행 상태도 프로필별로 둔다.
+  const state = await loadCrawlState(profile);
 
   const outcome = await collectAllYears(
     {
@@ -81,13 +87,10 @@ async function startCollection(): Promise<void> {
         setButtonState(`${STOP_LABEL} (${p.year}년 · ${p.pagesDone}페이지 · ${p.itemsFound}건)`, 'stop');
       },
     },
-    resumeFrom,
+    state,
   );
 
-  // 상한에 걸렸으면 이어 받을 지점을 남기고, 끝까지 갔거나 멈췄으면 지운다.
-  if (outcome.kind === 'capped') await chrome.storage.local.set({ [RESUME_KEY]: outcome.resumeFrom });
-  else if (outcome.kind !== 'broken') await chrome.storage.local.remove(RESUME_KEY);
-
+  await saveCrawlState(profile, state, outcome);
   report(outcome, Math.max(0, total - before), total, profile);
   if (outcome.kind === 'done') await maybeAskForReview(); // DESIGN 6.1: 성공 직후에만, 3회째 1번
 }

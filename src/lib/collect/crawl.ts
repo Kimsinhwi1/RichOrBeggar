@@ -1,15 +1,25 @@
 import type { OrderItem } from '../types';
 import type { ExtractConfig } from '../selectors/schema';
-import { parseOrders } from '../parser/parseOrders';
-import { buildListUrl, shouldContinueToPreviousYear, MAX_PAGES } from './plan';
+import { parseOrders, type ParseResult } from '../parser/parseOrders';
+import {
+  buildListUrl, shouldContinueToPreviousYear, isDeeper,
+  MAX_PAGES, MAX_EMPTY_RETRIES, REST_EVERY_PAGES,
+} from './plan';
 
-// 연도별 전체 주문 순회. 네트워크(fetchPage)와 대기(wait)를 주입받아 테스트 가능하게 한다.
-// 화면을 이동하지 않고 각 페이지 HTML을 받아 __NEXT_DATA__를 파싱하므로,
-// 사용자가 쿠팡 화면에서 어느 페이지를 보고 있든 결과가 같다.
+// 연도별 전체 주문 순회. 네트워크·대기를 주입받아 테스트 가능하게 한다.
+// 화면을 이동하지 않고 각 페이지 HTML을 받아 __NEXT_DATA__를 파싱한다.
+//
+// 항상 올해 첫 페이지부터 시작한다(새 주문을 놓치지 않기 위해). 그러다
+// '이미 받았고 충분히 오래된' 페이지에 닿으면:
+//  - 지난번에 멈춘 지점(resumeFrom)이 있으면 그리로 건너뛰고,
+//  - 이전에 끝까지 받은 적이 있으면(historyComplete) 거기서 끝낸다(빠른 업데이트).
 
-export interface CrawlProgress {
+export interface CrawlCursor {
   year: number;
   pageIndex: number;
+}
+
+export interface CrawlProgress extends CrawlCursor {
   pagesDone: number;
   itemsFound: number;
 }
@@ -19,66 +29,108 @@ export interface CrawlHooks {
   onPage: (items: OrderItem[], progress: CrawlProgress) => Promise<void>;
   /** true면 다음 요청 전에 멈춘다(중지 버튼). */
   shouldStop: () => boolean;
-}
-
-export interface CrawlCursor {
-  year: number;
-  pageIndex: number;
+  /** 이 페이지의 주문이 전부 이전에 저장됐고 충분히 오래됐는지 (저장 전에 호출). */
+  isSettledPage?: (items: OrderItem[]) => Promise<boolean>;
 }
 
 export interface CrawlDeps {
   fetchPage: (url: string) => Promise<string>;
+  /** 페이지 사이 기본 대기 */
   wait: () => Promise<void>;
+  /** 빈 페이지 재시도·정기 휴식용 긴 대기 (attempt: 1, 2, …) */
+  backoff: (attempt: number) => Promise<void>;
   startYear: number;
-  /** 지난번 상한에 걸린 지점부터 이어 받을 때(첫 연도에만 적용). */
-  startPageIndex?: number;
+  /** 지난번에 멈춘 지점 — 따라잡으면 이리로 건너뛴다 */
+  resumeFrom?: CrawlCursor;
+  /** 이전에 끝까지 수집한 적 있음 — 따라잡으면 끝낸다 */
+  historyComplete?: boolean;
+  /** 지난번 차단 의심 지점. 여기가 다시 비면 진짜 끝으로 받아들인다(무한 반복 방지) */
+  acceptEmptyAt?: CrawlCursor;
   maxPages?: number;
 }
 
+interface Totals {
+  pagesDone: number;
+  itemsFound: number;
+  oldestYearWithOrders: number | null;
+}
+
 export type CrawlOutcome =
-  | { kind: 'done' | 'stopped'; pagesDone: number; itemsFound: number; oldestYearWithOrders: number | null }
-  | { kind: 'capped'; pagesDone: number; itemsFound: number; oldestYearWithOrders: number | null; resumeFrom: CrawlCursor }
+  | (Totals & { kind: 'done'; incremental: boolean })
+  | (Totals & { kind: 'stopped' | 'capped' | 'throttled'; resumeFrom: CrawlCursor })
   | { kind: 'broken'; message: string; pagesDone: number; itemsFound: number };
+
+const same = (a?: CrawlCursor, b?: CrawlCursor) => !!a && !!b && a.year === b.year && a.pageIndex === b.pageIndex;
+
+/**
+ * 페이지를 받아 파싱한다. 빈 페이지가 오면 쉬었다 다시 확인한다:
+ * 해의 첫 페이지는 1번(진짜 빈 해일 수 있음), '있다던' 이어지는 페이지는 여러 번.
+ * 끝까지 비면 첫 페이지는 빈 해로, 이어지는 페이지는 차단 의심('throttled')으로 본다.
+ */
+async function fetchChecked(cfg: ExtractConfig, deps: CrawlDeps, cur: CrawlCursor): Promise<ParseResult | 'throttled'> {
+  const limit = cur.pageIndex === 0 ? 1 : MAX_EMPTY_RETRIES;
+  for (let attempt = 0; ; attempt += 1) {
+    const result = parseOrders(await deps.fetchPage(buildListUrl(cfg, cur.year, cur.pageIndex)), cfg);
+    if (result.aborted || result.orderCount > 0) return result;
+    if (attempt >= limit) {
+      return cur.pageIndex === 0 || same(cur, deps.acceptEmptyAt) ? result : 'throttled';
+    }
+    await deps.backoff(attempt + 1);
+  }
+}
 
 export async function crawlOrders(cfg: ExtractConfig, hooks: CrawlHooks, deps: CrawlDeps): Promise<CrawlOutcome> {
   const maxPages = deps.maxPages ?? MAX_PAGES;
-  let pagesDone = 0;
-  let itemsFound = 0;
+  const t: Totals = { pagesDone: 0, itemsFound: 0, oldestYearWithOrders: null };
+  let cur: CrawlCursor = { year: deps.startYear, pageIndex: 0 };
+  let pendingJump = deps.resumeFrom;
+  let yearOrders = 0;
   let emptyYearStreak = 0;
-  let oldestYearWithOrders: number | null = null;
-  const end = (kind: 'done' | 'stopped'): CrawlOutcome => ({ kind, pagesDone, itemsFound, oldestYearWithOrders });
 
-  for (let year = deps.startYear; ; year -= 1) {
-    let pageIndex = year === deps.startYear ? (deps.startPageIndex ?? 0) : 0;
-    // 중간부터 이어 받는 해는 앞 페이지에 이미 주문이 있었으므로 '빈 해'로 세지 않는다.
-    let yearOrders = pageIndex > 0 ? 1 : 0;
+  for (;;) {
+    if (hooks.shouldStop()) return { ...t, kind: 'stopped', resumeFrom: cur };
+    if (t.pagesDone >= maxPages) return { ...t, kind: 'capped', resumeFrom: cur };
 
-    for (;;) {
-      if (hooks.shouldStop()) return end('stopped');
-      if (pagesDone >= maxPages) {
-        return { kind: 'capped', pagesDone, itemsFound, oldestYearWithOrders, resumeFrom: { year, pageIndex } };
+    const result = await fetchChecked(cfg, deps, cur);
+    if (result === 'throttled') return { ...t, kind: 'throttled', resumeFrom: cur };
+    if (result.aborted) {
+      return { kind: 'broken', message: result.errors[0]?.message ?? '주문 내역을 읽지 못했습니다.', pagesDone: t.pagesDone, itemsFound: t.itemsFound };
+    }
+
+    const settled = result.items.length > 0 && hooks.isSettledPage ? await hooks.isSettledPage(result.items) : false;
+    t.pagesDone += 1;
+    t.itemsFound += result.items.length;
+    yearOrders += result.orderCount;
+    if (result.orderCount > 0 && (t.oldestYearWithOrders == null || cur.year < t.oldestYearWithOrders)) t.oldestYearWithOrders = cur.year;
+    await hooks.onPage(result.items, { ...cur, pagesDone: t.pagesDone, itemsFound: t.itemsFound });
+
+    if (settled) {
+      // 이미 받은 구간에 닿음 → 멈췄던 지점으로 건너뛰거나(더 과거일 때만), 끝까지 받은 적 있으면 종료.
+      const jump = pendingJump;
+      pendingJump = undefined;
+      if (jump && isDeeper(jump, cur)) {
+        cur = { ...jump };
+        yearOrders = cur.pageIndex > 0 ? 1 : 0; // 이어 받는 해는 앞쪽에 주문이 있었다
+        await deps.wait();
+        continue;
       }
+      if (deps.historyComplete) return { ...t, kind: 'done', incremental: true };
+    }
 
-      const result = parseOrders(await deps.fetchPage(buildListUrl(cfg, year, pageIndex)), cfg);
-      if (result.aborted) {
-        const message = result.errors[0]?.message ?? '주문 내역을 읽지 못했습니다.';
-        return { kind: 'broken', message, pagesDone, itemsFound };
-      }
-      pagesDone += 1;
-      itemsFound += result.items.length;
-      yearOrders += result.orderCount;
-      if (result.orderCount > 0) oldestYearWithOrders = year;
-      await hooks.onPage(result.items, { year, pageIndex, pagesDone, itemsFound });
+    if (t.pagesDone % REST_EVERY_PAGES === 0) await deps.backoff(1);
 
-      const next = result.pageInfo.nextPageIndex;
-      // next <= pageIndex: 페이지 정보가 이상하면 무한 반복하지 않도록 그 해를 끝낸다.
-      if (!result.pageInfo.hasNext || next == null || next <= pageIndex) break;
-      pageIndex = next;
+    const next = result.pageInfo.nextPageIndex;
+    // next <= pageIndex: 페이지 정보가 이상하면 무한 반복하지 않도록 그 해를 끝낸다.
+    if (result.pageInfo.hasNext && next != null && next > cur.pageIndex) {
+      cur = { year: cur.year, pageIndex: next };
       await deps.wait();
+      continue;
     }
 
     emptyYearStreak = yearOrders === 0 ? emptyYearStreak + 1 : 0;
-    if (!shouldContinueToPreviousYear(year, emptyYearStreak)) return end('done');
+    if (!shouldContinueToPreviousYear(cur.year, emptyYearStreak)) return { ...t, kind: 'done', incremental: false };
+    cur = { year: cur.year - 1, pageIndex: 0 };
+    yearOrders = 0;
     await deps.wait();
   }
 }

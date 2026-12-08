@@ -1,11 +1,10 @@
 import { getExtractConfig } from '../lib/selectors/loadSelectors';
 import { crawlOrders, type CrawlHooks, type CrawlOutcome, type CrawlCursor } from '../lib/collect/crawl';
+import { isOldEnough } from '../lib/collect/plan';
+import type { OrderItem } from '../lib/types';
 
 // DESIGN 4.4.4: 병렬 금지, 요청 간 1.5~2.5초 랜덤 대기(서버 부담 최소화).
-// 2026-12: 화면 이동(location.href) 방식 → 같은 출처 fetch 방식으로 변경.
-//  - 기본 목록이 최근 6개월만 보여줘서 연도별 요청이 필요해졌고,
-//  - 사용자가 쿠팡 화면에서 페이지를 클릭으로 넘기면 __NEXT_DATA__가 갱신되지 않아
-//    현재 문서를 읽으면 엉뚱한 페이지가 수집되는 문제도 함께 해결한다.
+// 화면 이동 대신 같은 출처 fetch로 연도별 페이지를 받아 파싱한다.
 
 export class LoginRequiredError extends Error {
   constructor() {
@@ -13,15 +12,59 @@ export class LoginRequiredError extends Error {
   }
 }
 
+/** 프로필(쿠팡 계정)별 수집 진행 상태 — 계정마다 받은 범위가 다르다. */
+export interface CrawlState {
+  /** 지난번에 멈춘 지점(중지·상한·차단) */
+  resumeFrom?: CrawlCursor;
+  /** 끝까지 받은 적 있음 → 이후엔 새 주문만 받고 끝낸다 */
+  historyComplete?: boolean;
+  /** 차단 의심으로 멈춘 지점 — 다음에 또 비면 진짜 끝으로 본다 */
+  confirmEmptyAt?: CrawlCursor;
+}
+
+const stateKey = (profile: string) => `crawlState:${profile}`;
+/** v0.2.3이 상한 도달 시 남기던 키 (프로필 구분 없음) */
+const LEGACY_RESUME_KEY = 'crawlResume';
+
+export async function loadCrawlState(profile: string): Promise<CrawlState> {
+  const key = stateKey(profile);
+  const r = await chrome.storage.local.get([key, LEGACY_RESUME_KEY]);
+  const state = (r[key] as CrawlState | undefined) ?? {};
+  const legacy = r[LEGACY_RESUME_KEY] as CrawlCursor | undefined;
+  if (legacy && !state.resumeFrom) state.resumeFrom = legacy;
+  if (legacy) await chrome.storage.local.remove(LEGACY_RESUME_KEY);
+  return state;
+}
+
+/** 결과에 따라 다음 수집이 어디서부터 이어질지 기록한다. */
+export async function saveCrawlState(profile: string, prev: CrawlState, outcome: CrawlOutcome): Promise<void> {
+  let next: CrawlState;
+  switch (outcome.kind) {
+    // 끝까지 갔거나, 이미 끝까지 받은 구간에 닿아 끝남 → 이제 전체 이력이 있다
+    case 'done': next = { historyComplete: true }; break;
+    case 'stopped':
+    case 'capped': next = { historyComplete: prev.historyComplete, resumeFrom: outcome.resumeFrom }; break;
+    case 'throttled': next = { historyComplete: prev.historyComplete, resumeFrom: outcome.resumeFrom, confirmEmptyAt: outcome.resumeFrom }; break;
+    default: return; // broken: 상태를 바꾸지 않는다
+  }
+  await chrome.storage.local.set({ [stateKey(profile)]: next });
+}
+
 /** 주문 페이지 여부 (버튼 주입 조건). */
 export function isOrderListPage(): boolean {
   return location.hostname === 'mc.coupang.com' && /order/i.test(location.pathname);
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** 예의 있는 순회를 위한 랜덤 대기(1.5~2.5초). */
 export function politeWait(): Promise<void> {
-  const ms = 1500 + Math.floor(Math.random() * 1000);
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return sleep(1500 + Math.floor(Math.random() * 1000));
+}
+
+/** 빈 페이지 재시도·정기 휴식: 10초, 20초, … */
+function backoff(attempt: number): Promise<void> {
+  return sleep(10_000 * attempt);
 }
 
 /** 주문목록 HTML을 받아온다(로그인 쿠키 포함). 로그인 페이지로 튕기면 알린다. */
@@ -32,16 +75,24 @@ async function fetchPage(url: string): Promise<string> {
   return res.text();
 }
 
-/**
- * 올해부터 한 해씩 거슬러 올라가며 전체 주문을 수집한다.
- * resumeFrom이 있으면(지난번 상한에 걸림) 그 지점부터 이어 받는다.
- */
-export async function collectAllYears(hooks: CrawlHooks, resumeFrom?: CrawlCursor): Promise<CrawlOutcome> {
+/** 페이지 주문이 전부 이미 저장돼 있고 충분히 오래됐는지 (최근 주문은 항상 다시 받는다). */
+async function isSettledPage(items: OrderItem[]): Promise<boolean> {
+  if (!isOldEnough(items.map((i) => i.orderedAt))) return false;
+  const orderIds = [...new Set(items.map((i) => i.orderId))];
+  const r = (await chrome.runtime.sendMessage({ type: 'KNOWN_ORDER_IDS', orderIds })) as { known: string[] };
+  return r.known.length === orderIds.length;
+}
+
+/** 올해부터 한 해씩 거슬러 올라가며 수집한다. 지난번 상태로 이어 받기/빠른 업데이트. */
+export async function collectAllYears(hooks: Omit<CrawlHooks, 'isSettledPage'>, state: CrawlState): Promise<CrawlOutcome> {
   const cfg = await getExtractConfig();
-  return crawlOrders(cfg, hooks, {
+  return crawlOrders(cfg, { ...hooks, isSettledPage }, {
     fetchPage,
     wait: politeWait,
-    startYear: resumeFrom?.year ?? new Date().getFullYear(),
-    startPageIndex: resumeFrom?.pageIndex,
+    backoff,
+    startYear: new Date().getFullYear(),
+    resumeFrom: state.resumeFrom,
+    historyComplete: state.historyComplete,
+    acceptEmptyAt: state.confirmEmptyAt,
   });
 }

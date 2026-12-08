@@ -18,7 +18,13 @@ export interface CountOrdersMsg {
   type: 'COUNT_ORDERS';
 }
 
-export type RequestMsg = SaveOrdersMsg | OpenDashboardMsg | CountOrdersMsg;
+/** 이 주문번호들 중 이미 저장된 것 (이미 받은 구간에 닿았는지 판단용). */
+export interface KnownOrderIdsMsg {
+  type: 'KNOWN_ORDER_IDS';
+  orderIds: string[];
+}
+
+export type RequestMsg = SaveOrdersMsg | OpenDashboardMsg | CountOrdersMsg | KnownOrderIdsMsg;
 
 export interface SaveOrdersResult {
   saved: number;
