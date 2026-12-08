@@ -15,9 +15,27 @@ export type BaseCategory = (typeof BASE_CATEGORIES)[number];
 
 export type CategorySource = 'rule' | 'ai' | 'user' | null;
 
+/** 수집 출처. 필드가 없는 옛 데이터는 쿠팡이다(쿠팡만 지원하던 시절). */
+export type Platform = 'coupang' | 'naverpay';
+
+export const PLATFORM_LABEL: Record<Platform, string> = {
+  coupang: '쿠팡',
+  naverpay: '네이버페이',
+};
+
+export function platformOf(item: { platform?: Platform }): Platform {
+  return item.platform ?? 'coupang';
+}
+
 export interface OrderItem {
   /** orderId + productId(또는 index) 조합 */
   id: string;
+  /** 수집 출처 (없으면 쿠팡) */
+  platform?: Platform;
+  /** 구매처 — 쿠팡은 '쿠팡', 네이버페이는 가맹점명(올리브영 등) */
+  merchant?: string;
+  /** 결제수단(네이버페이만, 일부 건만 제공: 카드/계좌/페이머니·포인트) */
+  payMethod?: string;
   /** 수집 당시의 프로필(쿠팡 계정 구분용). 파싱 시엔 비어 있고 수집 단계에서 채운다. */
   profile: string;
   orderId: string;

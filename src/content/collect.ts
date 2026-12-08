@@ -1,18 +1,20 @@
 import { getExtractConfig } from '../lib/selectors/loadSelectors';
 import { crawlOrders, type CrawlHooks, type CrawlOutcome, type CrawlCursor } from '../lib/collect/crawl';
 import { isOldEnough } from '../lib/collect/plan';
+import { parseNaverPay } from '../lib/parser/parseNaverPay';
+import { naverPayConfig, naverPayListUrl } from '../lib/naverpay/config';
 import type { OrderItem } from '../lib/types';
 
-// DESIGN 4.4.4: 병렬 금지, 요청 간 1.5~2.5초 랜덤 대기(서버 부담 최소화).
-// 화면 이동 대신 같은 출처 fetch로 연도별 페이지를 받아 파싱한다.
+// 수집 공용 부분(쿠팡·네이버페이). DESIGN 4.4.4: 병렬 금지, 요청 간 1.5~2.5초 랜덤 대기.
+// 화면 이동 대신 같은 출처 fetch로 목록 페이지 HTML을 받아 파싱한다.
 
 export class LoginRequiredError extends Error {
   constructor() {
-    super('쿠팡 로그인이 필요합니다.');
+    super('로그인이 필요합니다.');
   }
 }
 
-/** 프로필(쿠팡 계정)별 수집 진행 상태 — 계정마다 받은 범위가 다르다. */
+/** 프로필(계정)·출처별 수집 진행 상태 — 계정마다 받은 범위가 다르다. */
 export interface CrawlState {
   /** 지난번에 멈춘 지점(중지·상한·차단) */
   resumeFrom?: CrawlCursor;
@@ -22,22 +24,20 @@ export interface CrawlState {
   confirmEmptyAt?: CrawlCursor;
 }
 
-const stateKey = (profile: string) => `crawlState:${profile}`;
-/** v0.2.3이 상한 도달 시 남기던 키 (프로필 구분 없음) */
+/** v0.2.3이 상한 도달 시 남기던 키 (쿠팡, 프로필 구분 없음) */
 const LEGACY_RESUME_KEY = 'crawlResume';
 
-export async function loadCrawlState(profile: string): Promise<CrawlState> {
-  const key = stateKey(profile);
+export async function loadCrawlState(key: string): Promise<CrawlState> {
   const r = await chrome.storage.local.get([key, LEGACY_RESUME_KEY]);
   const state = (r[key] as CrawlState | undefined) ?? {};
   const legacy = r[LEGACY_RESUME_KEY] as CrawlCursor | undefined;
-  if (legacy && !state.resumeFrom) state.resumeFrom = legacy;
+  if (legacy && key.startsWith('crawlState:') && !key.includes('naverpay') && !state.resumeFrom) state.resumeFrom = legacy;
   if (legacy) await chrome.storage.local.remove(LEGACY_RESUME_KEY);
   return state;
 }
 
 /** 결과에 따라 다음 수집이 어디서부터 이어질지 기록한다. */
-export async function saveCrawlState(profile: string, prev: CrawlState, outcome: CrawlOutcome): Promise<void> {
+export async function saveCrawlState(key: string, prev: CrawlState, outcome: CrawlOutcome): Promise<void> {
   let next: CrawlState;
   switch (outcome.kind) {
     // 끝까지 갔거나, 이미 끝까지 받은 구간에 닿아 끝남 → 이제 전체 이력이 있다
@@ -47,18 +47,13 @@ export async function saveCrawlState(profile: string, prev: CrawlState, outcome:
     case 'throttled': next = { historyComplete: prev.historyComplete, resumeFrom: outcome.resumeFrom, confirmEmptyAt: outcome.resumeFrom }; break;
     default: return; // broken: 상태를 바꾸지 않는다
   }
-  await chrome.storage.local.set({ [stateKey(profile)]: next });
-}
-
-/** 주문 페이지 여부 (버튼 주입 조건). */
-export function isOrderListPage(): boolean {
-  return location.hostname === 'mc.coupang.com' && /order/i.test(location.pathname);
+  await chrome.storage.local.set({ [key]: next });
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** 예의 있는 순회를 위한 랜덤 대기(1.5~2.5초). */
-export function politeWait(): Promise<void> {
+function politeWait(): Promise<void> {
   return sleep(1500 + Math.floor(Math.random() * 1000));
 }
 
@@ -67,11 +62,11 @@ function backoff(attempt: number): Promise<void> {
   return sleep(10_000 * attempt);
 }
 
-/** 주문목록 HTML을 받아온다(로그인 쿠키 포함). 로그인 페이지로 튕기면 알린다. */
+/** 목록 HTML을 받아온다(로그인 쿠키 포함). 로그인 페이지로 튕기면 알린다. */
 async function fetchPage(url: string): Promise<string> {
   const res = await fetch(url, { credentials: 'include' });
-  if (/login/i.test(res.url)) throw new LoginRequiredError();
-  if (!res.ok) throw new Error(`주문목록 요청 실패 (HTTP ${res.status})`);
+  if (/login|nid\.naver\.com/i.test(res.url)) throw new LoginRequiredError();
+  if (!res.ok) throw new Error(`목록 요청 실패 (HTTP ${res.status})`);
   return res.text();
 }
 
@@ -83,16 +78,33 @@ async function isSettledPage(items: OrderItem[]): Promise<boolean> {
   return r.known.length === orderIds.length;
 }
 
-/** 올해부터 한 해씩 거슬러 올라가며 수집한다. 지난번 상태로 이어 받기/빠른 업데이트. */
-export async function collectAllYears(hooks: Omit<CrawlHooks, 'isSettledPage'>, state: CrawlState): Promise<CrawlOutcome> {
+type Hooks = Omit<CrawlHooks, 'isSettledPage'>;
+
+const common = (state: CrawlState) => ({
+  fetchPage,
+  wait: politeWait,
+  backoff,
+  resumeFrom: state.resumeFrom,
+  historyComplete: state.historyComplete,
+  acceptEmptyAt: state.confirmEmptyAt,
+});
+
+/** 쿠팡: 올해부터 한 해씩 거슬러 올라가며 수집 (기본 목록은 최근 6개월만 보여줌). */
+export async function collectCoupang(hooks: Hooks, state: CrawlState): Promise<CrawlOutcome> {
   const cfg = await getExtractConfig();
+  return crawlOrders(cfg, { ...hooks, isSettledPage }, { ...common(state), startYear: new Date().getFullYear() });
+}
+
+/** 네이버페이: 결제내역 1페이지부터 마지막 페이지까지 (기간 제한 없음, 2026-12 실측). */
+export async function collectNaverPay(hooks: Hooks, state: CrawlState): Promise<CrawlOutcome> {
+  const cfg = await getExtractConfig();
+  const np = naverPayConfig(cfg);
   return crawlOrders(cfg, { ...hooks, isSettledPage }, {
-    fetchPage,
-    wait: politeWait,
-    backoff,
-    startYear: new Date().getFullYear(),
-    resumeFrom: state.resumeFrom,
-    historyComplete: state.historyComplete,
-    acceptEmptyAt: state.confirmEmptyAt,
+    ...common(state),
+    startYear: 0,
+    firstPageIndex: 1,
+    singleSegment: true,
+    buildUrl: (cur) => naverPayListUrl(np, cur.pageIndex),
+    parse: (html) => parseNaverPay(html, cfg),
   });
 }

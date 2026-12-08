@@ -4,6 +4,7 @@
 import { getExtractConfig } from '../lib/selectors/loadSelectors';
 import { saveOrders, countOrders, db } from '../lib/db/db';
 import { classifyItems } from '../lib/category/classify';
+import { ensureNaverPayScript, unregisterNaverPayScript, NAVERPAY_ORIGINS } from '../lib/naverpay/registration';
 import type { RequestMsg, SaveOrdersMsg, SaveOrdersResult } from '../lib/messaging/types';
 
 const DASHBOARD_URL = 'src/dashboard/index.html';
@@ -16,6 +17,23 @@ chrome.runtime.onInstalled.addListener(async () => {
   } catch (err) {
     console.warn('[쿠팡 가계부] 셀렉터 초기화 실패:', err);
   }
+  void syncNaverPay();
+});
+
+// 네이버페이(선택 권한) 스크립트 등록 상태를 권한과 맞춘다.
+// 팝업이 권한 창 때문에 닫혀도 여기서 등록되도록 권한 변경 이벤트에도 건다.
+function syncNaverPay(): Promise<void> {
+  return ensureNaverPayScript()
+    .then(() => undefined)
+    .catch((err) => console.warn('[쿠팡 가계부] 네이버페이 스크립트 등록 실패:', err));
+}
+const touchesNaverPay = (p: chrome.permissions.Permissions) =>
+  (p.origins ?? []).some((o) => NAVERPAY_ORIGINS.includes(o));
+
+chrome.runtime.onStartup.addListener(() => void syncNaverPay());
+chrome.permissions.onAdded.addListener((p) => { if (touchesNaverPay(p)) void syncNaverPay(); });
+chrome.permissions.onRemoved.addListener((p) => {
+  if (touchesNaverPay(p)) void unregisterNaverPayScript().catch((err) => console.warn('[쿠팡 가계부] 해제 실패:', err));
 });
 
 async function handleSave(items: SaveOrdersMsg['items']): Promise<SaveOrdersResult> {

@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "updatedAt": "2026-12-05",
+  "version": 4,
+  "updatedAt": "2026-12-08",
   "verified": true,
   "_note": "쿠팡 Next.js __NEXT_DATA__ JSON 기반 추출 설정. Phase 0에서 실제 주문목록 페이지로 검증(주문 5건/상품 13건). 쿠팡 구조 변경 시 이 JSON만 원격 갱신하면 복구.",
   "scriptId": "__NEXT_DATA__",
@@ -30,6 +30,32 @@
     "listUrl": "/ssr/desktop/order/list",
     "pageParam": "pageIndex",
     "yearParam": "requestYear"
+  },
+  "naverpay": {
+    "verified": true,
+    "scriptId": "__NEXT_DATA__",
+    "queriesPath": "props.pageProps.dehydratedState.queries",
+    "listQueryKey": "PAYMENT_LIST",
+    "pageDataPath": "state.data.pages.0",
+    "item": {
+      "id": "_id",
+      "serviceType": "serviceType",
+      "statusName": "status.name",
+      "statusText": "status.text",
+      "merchant": "merchantName",
+      "productName": "product.name",
+      "price": "product.price",
+      "restAmount": "product.restAmount",
+      "date": "date",
+      "payId": "additionalData.payId",
+      "payMeans": "additionalData.primaryPayMeansCode"
+    },
+    "canceledStatuses": ["CANCELLED"],
+    "partialStatuses": ["PARTIALLY_CANCELLED"],
+    "excludedServiceTypes": ["CHARGE"],
+    "payMeansLabels": { "ODADCCARD": "카드", "ODADBANK": "계좌", "ODADNONE": "페이머니·포인트" },
+    "listUrl": "/pc/history",
+    "pageParam": "page"
   },
   "statusLabels": {
     "INSTRUCT": "상품준비중",

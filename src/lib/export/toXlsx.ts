@@ -28,7 +28,7 @@ function sheetFrom(rows: Cell[][], widths: number[], moneyCols: number[]): XLSX.
 /** 주문내역·월별·카테고리별 3개 시트를 담은 워크북을 만든다. */
 export function buildWorkbook(items: OrderItem[]): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, sheetFrom(detailRows(items), [12, 16, 52, 6, 12, 10, 12, 12], [4, 5]), '주문내역');
+  XLSX.utils.book_append_sheet(wb, sheetFrom(detailRows(items), [12, 16, 52, 6, 12, 10, 12, 12, 14], [4, 5]), '주문내역');
   XLSX.utils.book_append_sheet(wb, sheetFrom(monthRows(items), [12, 14, 10], [1]), '월별 지출');
   XLSX.utils.book_append_sheet(wb, sheetFrom(categoryRows(items), [14, 14, 10], [1]), '카테고리별');
   return wb;

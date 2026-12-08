@@ -46,6 +46,47 @@ export interface PaginationPaths {
   yearParam?: string;
 }
 
+/**
+ * 네이버페이 결제내역 추출 설정 (2026-12 정찰: pay.naver.com/pc/history?page=N).
+ * 목록은 __NEXT_DATA__ 안 React Query dehydratedState에 있고, 이름(queryKey)으로 찾는다
+ * — 배열 순서는 화면 구성에 따라 바뀔 수 있어 번호로 찾으면 깨진다.
+ */
+export interface NaverPayConfig {
+  verified: boolean;
+  scriptId: string;
+  /** JSON 루트 → dehydratedState.queries 배열 */
+  queriesPath: string;
+  /** 결제내역 쿼리의 queryKey[0] */
+  listQueryKey: string;
+  /** 쿼리 → 페이지 데이터 (items/totalPage/curPage가 있는 객체) */
+  pageDataPath: string;
+  item: {
+    id: string;
+    serviceType: string;
+    statusName: string;
+    statusText: string;
+    merchant: string;
+    productName: string;
+    price: string;
+    /** 부분취소 후 남은 금액 */
+    restAmount: string;
+    /** epoch ms */
+    date: string;
+    payId: string;
+    payMeans: string;
+  };
+  /** 전액 취소 상태 — 지출에서 제외 ("취소완료"는 restAmount가 원금 그대로라 상태로만 판별 가능) */
+  canceledStatuses: string[];
+  /** 부분취소 상태 — restAmount를 실제 지출로 */
+  partialStatuses: string[];
+  /** 지출이 아닌 종류 — 수집하지 않음 (CHARGE = 페이머니 충전, 이중 집계 방지) */
+  excludedServiceTypes: string[];
+  /** 결제수단 코드 → 표시 */
+  payMeansLabels: Record<string, string>;
+  listUrl: string;
+  pageParam: string;
+}
+
 export interface ExtractConfig {
   version: number;
   updatedAt: string;
@@ -59,6 +100,8 @@ export interface ExtractConfig {
   deliveryGroup: DeliveryGroupPaths;
   product: ProductPaths;
   pagination: PaginationPaths;
+  /** 네이버페이 설정. 구버전 원격 설정(24h 캐시)엔 없을 수 있어 선택 — 코드 기본값 사용. */
+  naverpay?: NaverPayConfig;
   /** 상태 코드 → 한국어 라벨 (원격 보정 가능) */
   statusLabels: Record<string, string>;
   /** 취소 상태 라벨 */

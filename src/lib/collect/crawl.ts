@@ -22,6 +22,8 @@ export interface CrawlCursor {
 export interface CrawlProgress extends CrawlCursor {
   pagesDone: number;
   itemsFound: number;
+  /** 전체 페이지 수를 아는 출처만 (네이버페이) */
+  totalPages?: number;
 }
 
 export interface CrawlHooks {
@@ -47,6 +49,15 @@ export interface CrawlDeps {
   /** 지난번 차단 의심 지점. 여기가 다시 비면 진짜 끝으로 받아들인다(무한 반복 방지) */
   acceptEmptyAt?: CrawlCursor;
   maxPages?: number;
+  // ── 출처별 차이 (기본값 = 쿠팡) ──
+  /** 커서 → 목록 URL (기본: 쿠팡 연도·페이지 URL) */
+  buildUrl?: (cur: CrawlCursor) => string;
+  /** HTML → 파싱 결과 (기본: 쿠팡 파서) */
+  parse?: (html: string) => ParseResult;
+  /** 첫 페이지 번호 (쿠팡 0, 네이버페이 1) */
+  firstPageIndex?: number;
+  /** 연도 구분 없이 한 줄로 이어지는 목록 (네이버페이) — 끝나면 이전 연도로 가지 않는다 */
+  singleSegment?: boolean;
 }
 
 interface Totals {
@@ -68,21 +79,33 @@ const same = (a?: CrawlCursor, b?: CrawlCursor) => !!a && !!b && a.year === b.ye
  * 끝까지 비면 첫 페이지는 빈 해로, 이어지는 페이지는 차단 의심('throttled')으로 본다.
  */
 async function fetchChecked(cfg: ExtractConfig, deps: CrawlDeps, cur: CrawlCursor): Promise<ParseResult | 'throttled'> {
-  const limit = cur.pageIndex === 0 ? 1 : MAX_EMPTY_RETRIES;
+  const first = cur.pageIndex === (deps.firstPageIndex ?? 0);
+  const limit = first ? 1 : MAX_EMPTY_RETRIES;
+  const url = deps.buildUrl ? deps.buildUrl(cur) : buildListUrl(cfg, cur.year, cur.pageIndex);
+  const parse = deps.parse ?? ((html: string) => parseOrders(html, cfg));
   for (let attempt = 0; ; attempt += 1) {
-    const result = parseOrders(await deps.fetchPage(buildListUrl(cfg, cur.year, cur.pageIndex)), cfg);
+    const result = parse(await deps.fetchPage(url));
     if (result.aborted || result.orderCount > 0) return result;
-    if (attempt >= limit) {
-      return cur.pageIndex === 0 || same(cur, deps.acceptEmptyAt) ? result : 'throttled';
-    }
+    if (attempt >= limit) return first || same(cur, deps.acceptEmptyAt) ? result : 'throttled';
     await deps.backoff(attempt + 1);
   }
+}
+
+/** 받은 항목 중 가장 오래된 주문 연도 (출처와 무관하게 날짜로 계산). */
+function oldestYear(items: OrderItem[], prev: number | null): number | null {
+  let y = prev;
+  for (const i of items) {
+    const v = Number(i.orderedAt.slice(0, 4));
+    if (Number.isFinite(v) && v > 0 && (y == null || v < y)) y = v;
+  }
+  return y;
 }
 
 export async function crawlOrders(cfg: ExtractConfig, hooks: CrawlHooks, deps: CrawlDeps): Promise<CrawlOutcome> {
   const maxPages = deps.maxPages ?? MAX_PAGES;
   const t: Totals = { pagesDone: 0, itemsFound: 0, oldestYearWithOrders: null };
-  let cur: CrawlCursor = { year: deps.startYear, pageIndex: 0 };
+  const firstPage = deps.firstPageIndex ?? 0;
+  let cur: CrawlCursor = { year: deps.startYear, pageIndex: firstPage };
   let pendingJump = deps.resumeFrom;
   let yearOrders = 0;
   let emptyYearStreak = 0;
@@ -101,8 +124,8 @@ export async function crawlOrders(cfg: ExtractConfig, hooks: CrawlHooks, deps: C
     t.pagesDone += 1;
     t.itemsFound += result.items.length;
     yearOrders += result.orderCount;
-    if (result.orderCount > 0 && (t.oldestYearWithOrders == null || cur.year < t.oldestYearWithOrders)) t.oldestYearWithOrders = cur.year;
-    await hooks.onPage(result.items, { ...cur, pagesDone: t.pagesDone, itemsFound: t.itemsFound });
+    t.oldestYearWithOrders = oldestYear(result.items, t.oldestYearWithOrders);
+    await hooks.onPage(result.items, { ...cur, pagesDone: t.pagesDone, itemsFound: t.itemsFound, totalPages: result.totalPages });
 
     if (settled) {
       // 이미 받은 구간에 닿음 → 멈췄던 지점으로 건너뛰거나(더 과거일 때만), 끝까지 받은 적 있으면 종료.
@@ -110,7 +133,7 @@ export async function crawlOrders(cfg: ExtractConfig, hooks: CrawlHooks, deps: C
       pendingJump = undefined;
       if (jump && isDeeper(jump, cur)) {
         cur = { ...jump };
-        yearOrders = cur.pageIndex > 0 ? 1 : 0; // 이어 받는 해는 앞쪽에 주문이 있었다
+        yearOrders = cur.pageIndex > firstPage ? 1 : 0; // 이어 받는 해는 앞쪽에 주문이 있었다
         await deps.wait();
         continue;
       }
@@ -127,9 +150,10 @@ export async function crawlOrders(cfg: ExtractConfig, hooks: CrawlHooks, deps: C
       continue;
     }
 
+    if (deps.singleSegment) return { ...t, kind: 'done', incremental: false };
     emptyYearStreak = yearOrders === 0 ? emptyYearStreak + 1 : 0;
     if (!shouldContinueToPreviousYear(cur.year, emptyYearStreak)) return { ...t, kind: 'done', incremental: false };
-    cur = { year: cur.year - 1, pageIndex: 0 };
+    cur = { year: cur.year - 1, pageIndex: firstPage };
     yearOrders = 0;
     await deps.wait();
   }

@@ -1,13 +1,14 @@
 import type { OrderItem } from '../types';
 import { summarizeByMonth } from '../aggregate/byMonth';
 import { spentItems } from '../aggregate/byOrder';
+import { merchantOf } from './merchant';
 
 // XLSX 시트에 들어갈 2차원 배열을 만드는 순수 함수들 (테스트 대상).
 // 실제 파일 생성(SheetJS)은 toXlsx.ts에서 담당한다.
 
 export type Cell = string | number;
 
-export const DETAIL_HEADERS = ['날짜', '주문번호', '상품명', '수량', '금액', '배송비', '상태', '분류'] as const;
+export const DETAIL_HEADERS = ['날짜', '주문번호', '상품명', '수량', '금액', '배송비', '상태', '분류', '구매처'] as const;
 
 /** 주문내역 시트 (취소 포함 — 기록은 그대로 남긴다). */
 export function detailRows(items: OrderItem[]): Cell[][] {
@@ -22,6 +23,7 @@ export function detailRows(items: OrderItem[]): Cell[][] {
       i.shippingFee,
       i.status,
       i.category ?? '기타',
+      merchantOf(i),
     ]),
   ];
 }

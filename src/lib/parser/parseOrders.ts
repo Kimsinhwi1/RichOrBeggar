@@ -1,6 +1,7 @@
 import type { OrderItem } from '../types';
 import type { ExtractConfig } from '../selectors/schema';
 import { getByPath, toNumber, toText, epochToISODate } from './fields';
+import { extractJson } from './nextData';
 
 // DESIGN 4.4: HTML 문자열 in → OrderItem[] out. 경로는 config에서만 온다(하드코딩 금지).
 // 쿠팡 __NEXT_DATA__ JSON을 파싱한다(Phase 0 정찰 결과).
@@ -32,6 +33,8 @@ export interface ParseResult {
   aborted: boolean;
   /** 페이지네이션 순회용 (DESIGN 3.1) */
   pageInfo: PageInfo;
+  /** 전체 페이지 수를 알려주는 출처만 (네이버페이) — 진행률 표시용 */
+  totalPages?: number;
   errors: ParseError[];
 }
 
@@ -56,16 +59,6 @@ function readPageInfo(json: unknown, cfg: ExtractConfig): PageInfo {
 }
 
 /** HTML에서 config.scriptId script의 JSON을 추출·파싱. 실패 시 null. */
-function extractJson(html: string, scriptId: string): unknown | null {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const raw = doc.getElementById(scriptId)?.textContent;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
 
 interface OrderCtx {
   orderId: string;
@@ -96,6 +89,8 @@ function buildItem(
     // 같은 주문 라인이므로 id가 같아지고, 아래에서 중복으로 걸러진다.
     id: `${ctx.orderId}-${productId}-${unitPriceRaw}-${quantity}`,
     profile: '', // 수집 단계(content script)에서 활성 프로필로 채움
+    platform: 'coupang',
+    merchant: '쿠팡',
     orderId: ctx.orderId,
     orderedAt: ctx.orderedAt,
     productName,

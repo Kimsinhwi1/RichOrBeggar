@@ -26,7 +26,7 @@ describe('detailRows (주문내역 시트)', () => {
   it('헤더 + 항목 행, 분류 컬럼 포함', () => {
     const rows = detailRows([item({ productName: '행주', totalPrice: 10320, shippingFee: 3000 })]);
     expect(rows[0]).toEqual([...DETAIL_HEADERS]);
-    expect(rows[1]).toEqual(['2026-06-30', '111', '행주', 1, 10320, 3000, '배송완료', '생활용품']);
+    expect(rows[1]).toEqual(['2026-06-30', '111', '행주', 1, 10320, 3000, '배송완료', '생활용품', '쿠팡']);
   });
 
   it('취소 건도 기록으로 남긴다', () => {
