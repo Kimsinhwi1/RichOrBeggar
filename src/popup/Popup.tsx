@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { countOrders } from '../lib/db/db';
 import { getActiveProfile, setActiveProfile } from '../lib/profile';
-import { reportMailto } from '../lib/report';
+import { reportMailto, SUPPORT_EMAIL } from '../lib/report';
 
 const ORDER_URL = 'https://mc.coupang.com/ssr/desktop/order/list';
 
@@ -55,6 +55,7 @@ export function Popup() {
         href={reportMailto()}
         target="_blank"
         rel="noopener"
+        title={SUPPORT_EMAIL}
         style={{ display: 'block', marginTop: 12, fontSize: 11.5, color: '#999', textAlign: 'center' }}
       >
         문제가 있나요? 알려주세요

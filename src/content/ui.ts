@@ -1,6 +1,8 @@
 // content script가 쿠팡 페이지에 삽입하는 최소 UI (수집 버튼 + 토스트).
 // 쿠팡 CSS와 충돌하지 않도록 인라인 스타일 + 높은 z-index 사용.
 
+import { SUPPORT_EMAIL } from '../lib/report';
+
 const BTN_ID = 'coupang-ledger-collect-btn';
 
 export function injectButton(onClick: () => void): void {
@@ -118,7 +120,8 @@ export function showErrorCard(message: string, onReport: () => void): void {
   Object.assign(msg.style, { fontSize: '13.5px', fontWeight: '700', color: '#c0392b', lineHeight: '1.5', marginBottom: '6px', paddingRight: '14px' });
 
   const hint = document.createElement('div');
-  hint.textContent = '알려주시면 빠르게 고치겠습니다. 버전과 오류 내용이 메일에 자동으로 들어가요.';
+  // 기본 메일 앱이 없는 PC에선 버튼이 동작하지 않을 수 있어 주소도 함께 보여준다.
+  hint.textContent = `알려주시면 빠르게 고치겠습니다. 버튼이 안 열리면 ${SUPPORT_EMAIL} 로 보내주세요.`;
   Object.assign(hint.style, { fontSize: '12.5px', lineHeight: '1.5', color: '#666', marginBottom: '12px' });
 
   const report = document.createElement('button');

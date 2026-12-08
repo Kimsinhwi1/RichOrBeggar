@@ -9,7 +9,7 @@ import { summarizeByOrder, totalSpent, spentItems, isCanceled, type OrderSummary
 import { summarizeByMonth, monthlyAverage } from '../lib/aggregate/byMonth';
 import { toCsv } from '../lib/export/toCsv';
 import { downloadText } from '../lib/export/download';
-import { reportMailto } from '../lib/report';
+import { reportMailto, SUPPORT_EMAIL } from '../lib/report';
 
 const won = (n: number) => n.toLocaleString('ko-KR') + '원';
 
@@ -90,6 +90,7 @@ export function App() {
         <a href={reportMailto()} target="_blank" rel="noopener" style={{ color: '#ff5000' }}>
           문제 알려주기
         </a>
+        <span style={{ color: '#bbb' }}> ({SUPPORT_EMAIL})</span>
       </footer>
     </main>
   );
