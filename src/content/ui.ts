@@ -50,7 +50,7 @@ export function setButtonState(label: string, mode: 'idle' | 'stop' = 'idle'): v
  * 수집 완료 카드 (온보딩 핵심). "완료"만으로는 사용자가 데이터를 어디서 보는지
  * 몰라 이탈하므로, 대시보드로 바로 가는 버튼을 준다.
  */
-export function showResultToast(message: string, onOpen: () => void): void {
+export function showResultToast(message: string, onOpen: () => void, sticky = false): void {
   const card = document.createElement('div');
   Object.assign(card.style, {
     position: 'fixed',
@@ -92,7 +92,8 @@ export function showResultToast(message: string, onOpen: () => void): void {
 
   card.append(close, msg, hint, open);
   document.body.appendChild(card);
-  setTimeout(() => card.remove(), 15000);
+  // 중간에 멈춘 경우엔 "왜 멈췄는지"를 놓치지 않게 닫을 때까지 둔다.
+  if (!sticky) setTimeout(() => card.remove(), 15000);
 }
 
 /**

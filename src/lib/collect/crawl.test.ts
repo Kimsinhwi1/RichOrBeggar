@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { crawlOrders, type CrawlDeps, type CrawlHooks } from './crawl';
+import { crawlOrders, BlockedError, type CrawlDeps, type CrawlHooks } from './crawl';
 import { buildListUrl, shouldContinueToPreviousYear, isOldEnough, isDeeper, FLOOR_YEAR, MAX_EMPTY_RETRIES } from './plan';
 import type { ExtractConfig } from '../selectors/schema';
 import type { OrderItem } from '../types';
@@ -196,5 +196,50 @@ describe('중지 후 이어 받기 / 빠른 업데이트', () => {
     const { requested } = await run(years, 2026, { stored, deps: { resumeFrom: { year: 2026, pageIndex: 1 } } });
     const p1Hits = requested.filter((u) => u.endsWith('requestYear=2026&pageIndex=1')).length;
     expect(p1Hits).toBe(1); // 다시 돌아가 p1을 또 받지 않음
+  });
+});
+
+describe('HTTP 403 거부 (2026-12 사용자 제보 재현)', () => {
+  /** 처음 n번은 403으로 거부하고 그다음부터 정상 응답하는 fetchPage */
+  function rejectFirst(years: Record<number, number[]>, n: number, at?: string) {
+    const fake = fakeCoupang(years);
+    let left = n;
+    return async (url: string) => {
+      const hit = at == null || url.endsWith(at);
+      if (hit && left > 0) { left -= 1; throw new BlockedError(403); }
+      return fake.fetchPage(url);
+    };
+  }
+
+  it('잠깐 거부되면 오래 쉬었다 재시도해서 이어 받는다', async () => {
+    const years = { 2026: [5, 5], 2025: [5] };
+    const { outcome, saved, backoffs } = await run(years, 2026, {
+      deps: { fetchPage: rejectFirst(years, 1, 'requestYear=2026&pageIndex=1') },
+    });
+    expect(outcome.kind).toBe('done');
+    expect(saved).toHaveLength(15);
+    expect(backoffs[0]).toBeGreaterThan(1); // 빈 페이지보다 길게
+  });
+
+  it('첫 요청부터 계속 거부되면 오류 대신 throttled + 그 지점부터 이어 받기', async () => {
+    const years = { 2026: [5] };
+    const { outcome, saved } = await run(years, 2026, { deps: { fetchPage: rejectFirst(years, 99) } });
+    expect(outcome).toMatchObject({ kind: 'throttled', resumeFrom: { year: 2026, pageIndex: 0 } });
+    expect(saved).toHaveLength(0);
+  });
+
+  it('중간에 계속 거부되면 받은 건 남기고 그 페이지부터 이어 받는다', async () => {
+    const years = { 2026: [5, 5, 5] };
+    const { outcome, saved } = await run(years, 2026, {
+      deps: { fetchPage: rejectFirst(years, 99, 'requestYear=2026&pageIndex=2') },
+    });
+    expect(outcome).toMatchObject({ kind: 'throttled', resumeFrom: { year: 2026, pageIndex: 2 } });
+    expect(saved).toHaveLength(10);
+  });
+
+  it('거부가 아닌 오류는 그대로 던진다', async () => {
+    const years = { 2026: [5] };
+    const fetchPage = async () => { throw new Error('boom'); };
+    await expect(run(years, 2026, { deps: { fetchPage } })).rejects.toThrow('boom');
   });
 });
