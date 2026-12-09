@@ -71,6 +71,23 @@ export type CrawlOutcome =
   | (Totals & { kind: 'stopped' | 'capped' | 'throttled'; resumeFrom: CrawlCursor })
   | { kind: 'broken'; message: string; pagesDone: number; itemsFound: number };
 
+/**
+ * 사이트가 요청을 거부함(HTTP 403/429/503 — 짧은 시간에 많이 요청했을 때).
+ * fetchPage가 던지면 쉬었다 다시 시도하고, 계속 막히면 'throttled'로 멈춰 이어 받을 지점을 남긴다.
+ */
+export class BlockedError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`요청이 거부됨 (HTTP ${status})`);
+    this.name = 'BlockedError';
+    this.status = status;
+  }
+}
+
+/** 거부(403 등)된 요청을 다시 시도할 횟수 — 빈 페이지보다 오래 쉰다(30초, 60초). */
+const MAX_BLOCKED_RETRIES = 2;
+const BLOCKED_BACKOFF_SCALE = 3;
+
 const same = (a?: CrawlCursor, b?: CrawlCursor) => !!a && !!b && a.year === b.year && a.pageIndex === b.pageIndex;
 
 /**
@@ -83,11 +100,25 @@ async function fetchChecked(cfg: ExtractConfig, deps: CrawlDeps, cur: CrawlCurso
   const limit = first ? 1 : MAX_EMPTY_RETRIES;
   const url = deps.buildUrl ? deps.buildUrl(cur) : buildListUrl(cfg, cur.year, cur.pageIndex);
   const parse = deps.parse ?? ((html: string) => parseOrders(html, cfg));
-  for (let attempt = 0; ; attempt += 1) {
-    const result = parse(await deps.fetchPage(url));
+  let empty = 0;
+  let blocked = 0;
+  for (;;) {
+    let html: string;
+    try {
+      html = await deps.fetchPage(url);
+    } catch (err) {
+      if (!(err instanceof BlockedError)) throw err;
+      // 거부는 '빈 해'일 수 없으므로 첫 페이지여도 진짜 끝으로 받아들이지 않는다.
+      if (blocked >= MAX_BLOCKED_RETRIES) return 'throttled';
+      blocked += 1;
+      await deps.backoff(blocked * BLOCKED_BACKOFF_SCALE);
+      continue;
+    }
+    const result = parse(html);
     if (result.aborted || result.orderCount > 0) return result;
-    if (attempt >= limit) return first || same(cur, deps.acceptEmptyAt) ? result : 'throttled';
-    await deps.backoff(attempt + 1);
+    if (empty >= limit) return first || same(cur, deps.acceptEmptyAt) ? result : 'throttled';
+    empty += 1;
+    await deps.backoff(empty);
   }
 }
 

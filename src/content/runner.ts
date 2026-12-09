@@ -61,10 +61,10 @@ export function runCollector(opts: CollectorOptions): void {
     } else if (outcome.kind === 'capped') {
       head = `한 번에 최대 ${MAX_PAGES}페이지까지 받았어요. ${again}`;
     } else {
-      head = `${site}가 잠시 요청을 막은 것 같아요. 몇 분 뒤 ${again}`;
+      head = `${site}가 잠시 요청을 막았어요(짧은 시간에 많이 요청하면 생겨요). 받은 건 저장됐고, 5분쯤 뒤 ${again}`;
     }
     showResultToast(`${head} · 새로 ${added}건 추가 · [${profile}] 누적 ${total}건`, () =>
-      void chrome.runtime.sendMessage({ type: 'OPEN_DASHBOARD' }));
+      void chrome.runtime.sendMessage({ type: 'OPEN_DASHBOARD' }), outcome.kind !== 'done');
   }
 
   async function maybeAskForReview() {

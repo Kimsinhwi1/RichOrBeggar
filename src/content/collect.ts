@@ -1,5 +1,5 @@
 import { getExtractConfig } from '../lib/selectors/loadSelectors';
-import { crawlOrders, type CrawlHooks, type CrawlOutcome, type CrawlCursor } from '../lib/collect/crawl';
+import { crawlOrders, BlockedError, type CrawlHooks, type CrawlOutcome, type CrawlCursor } from '../lib/collect/crawl';
 import { isOldEnough } from '../lib/collect/plan';
 import { parseNaverPay } from '../lib/parser/parseNaverPay';
 import { naverPayConfig, naverPayListUrl } from '../lib/naverpay/config';
@@ -62,10 +62,14 @@ function backoff(attempt: number): Promise<void> {
   return sleep(10_000 * attempt);
 }
 
+const BLOCKED_STATUSES = new Set([403, 429, 503]);
+
 /** 목록 HTML을 받아온다(로그인 쿠키 포함). 로그인 페이지로 튕기면 알린다. */
 async function fetchPage(url: string): Promise<string> {
   const res = await fetch(url, { credentials: 'include' });
   if (/login|nid\.naver\.com/i.test(res.url)) throw new LoginRequiredError();
+  // 403/429/503 = 짧은 시간에 많이 요청해 사이트가 잠시 막음 → 쉬었다 재시도, 계속이면 이어 받기로 멈춤
+  if (BLOCKED_STATUSES.has(res.status)) throw new BlockedError(res.status);
   if (!res.ok) throw new Error(`목록 요청 실패 (HTTP ${res.status})`);
   return res.text();
 }
